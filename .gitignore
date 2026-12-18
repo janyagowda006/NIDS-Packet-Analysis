@@ -34,6 +34,9 @@ htmlcov/
 *.log
 logs/
 
+# Lab test results and generated evidence
+results/
+
 # IDE & Editor files
 .vscode/
 .idea/

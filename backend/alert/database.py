@@ -15,7 +15,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 # Allowed columns for GROUP BY aggregation queries to prevent SQL injection
-ALLOWED_GROUP_COLUMNS = {"severity", "alert_type", "status", "protocol", "src_ip"}
+ALLOWED_GROUP_COLUMNS = {"severity", "alert_type", "status", "protocol", "src_ip", "traffic_source"}
 
 
 class AlertDatabase:
@@ -88,7 +88,8 @@ class AlertDatabase:
             description TEXT,
             detection_reason TEXT,
             evidence TEXT,
-            status TEXT NOT NULL DEFAULT 'NEW'
+            status TEXT NOT NULL DEFAULT 'NEW',
+            traffic_source TEXT NOT NULL DEFAULT 'LIVE'
         );
         """
 
@@ -98,11 +99,21 @@ class AlertDatabase:
             "CREATE INDEX IF NOT EXISTS idx_alerts_severity ON alerts (severity);",
             "CREATE INDEX IF NOT EXISTS idx_alerts_status ON alerts (status);",
             "CREATE INDEX IF NOT EXISTS idx_alerts_src_ip ON alerts (src_ip);",
+            "CREATE INDEX IF NOT EXISTS idx_alerts_traffic_source ON alerts (traffic_source);",
         ]
 
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(create_table_sql)
+
+            # Backward-compatible migration for pre-Phase 14 databases missing traffic_source
+            cursor.execute("PRAGMA table_info(alerts);")
+            existing_cols = {row["name"] for row in cursor.fetchall()}
+            if "traffic_source" not in existing_cols:
+                cursor.execute(
+                    "ALTER TABLE alerts ADD COLUMN traffic_source TEXT NOT NULL DEFAULT 'LIVE';"
+                )
+
             for stmt in index_statements:
                 cursor.execute(stmt)
 
@@ -120,6 +131,7 @@ class AlertDatabase:
         detection_reason: Optional[str],
         evidence: str,
         status: str = "NEW",
+        traffic_source: str = "LIVE",
     ) -> int:
         """Insert a single alert record using parameterized SQL.
 
@@ -136,8 +148,9 @@ class AlertDatabase:
             description,
             detection_reason,
             evidence,
-            status
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            status,
+            traffic_source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
         params = (
             timestamp,
@@ -150,6 +163,7 @@ class AlertDatabase:
             detection_reason,
             evidence,
             status,
+            traffic_source,
         )
 
         with self.get_connection() as conn:
@@ -258,6 +272,14 @@ class AlertDatabase:
         with self.get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(sql)
+            return cursor.rowcount
+
+    def clear_alerts_by_source(self, traffic_source: str) -> int:
+        """Delete only alerts matching the given traffic_source (e.g., 'SIMULATED')."""
+        sql = "DELETE FROM alerts WHERE traffic_source = ?;"
+        with self.get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(sql, (traffic_source,))
             return cursor.rowcount
 
     def close(self) -> None:

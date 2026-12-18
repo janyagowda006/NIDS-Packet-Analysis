@@ -5,9 +5,12 @@ supporting live interface sniffing, offline PCAP replay, and synthetic mock stre
 """
 
 from backend.capture.interfaces import (
+    CaptureDriverStatus,
     NetworkInterface,
     find_interface_by_name,
+    get_capture_driver_status,
     get_network_interfaces,
+    get_selectable_interfaces,
     is_pcap_driver_available,
 )
 from backend.capture.sniffer import (
@@ -21,8 +24,11 @@ from backend.capture.sniffer import (
 )
 
 __all__ = [
+    "CaptureDriverStatus",
     "NetworkInterface",
+    "get_capture_driver_status",
     "get_network_interfaces",
+    "get_selectable_interfaces",
     "find_interface_by_name",
     "is_pcap_driver_available",
     "PacketCaptureEngine",

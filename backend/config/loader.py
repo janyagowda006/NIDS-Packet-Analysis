@@ -20,6 +20,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "database": {
         "path": "nids_events.db",
     },
+    "pcap_analysis": {
+        "max_file_size_mb": 25,
+        "max_packet_count": 50000,
+        "allowed_extensions": [".pcap", ".pcapng"],
+    },
     "detection_rules": {
         "port_scan": {
             "enabled": True,

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from backend.alert.database import AlertDatabase
-from backend.alert.models import Alert, AlertStatus
+from backend.alert.models import Alert, AlertStatus, TrafficSource
 from backend.config.loader import load_thresholds
 from backend.detection.models import DetectionResult
 
@@ -124,10 +124,12 @@ class AlertManager:
         self,
         detection_result: DetectionResult | Dict[str, Any],
         status: Optional[str] = None,
+        traffic_source: Optional[str] = None,
     ) -> int:
         """Persist a DetectionResult or alert dictionary into SQLite.
 
-        Validates status, formats timestamps, serializes evidence, and returns the alert ID.
+        Validates status and traffic_source, formats timestamps, serializes evidence,
+        and returns the alert ID.
         """
         # Determine target status
         target_status = status
@@ -138,6 +140,16 @@ class AlertManager:
                 target_status = AlertStatus.NEW
 
         validated_status = AlertStatus.validate(target_status)
+
+        # Determine traffic source origin (LIVE vs SIMULATED)
+        target_source = traffic_source
+        if target_source is None:
+            if isinstance(detection_result, dict) and "traffic_source" in detection_result:
+                target_source = detection_result["traffic_source"]
+            else:
+                target_source = TrafficSource.LIVE
+
+        validated_source = TrafficSource.validate(target_source)
 
         # Normalize field extraction across DetectionResult dataclass and raw dictionaries
         if isinstance(detection_result, DetectionResult):
@@ -181,9 +193,16 @@ class AlertManager:
             detection_reason=str(detection_reason) if detection_reason is not None else None,
             evidence=evidence_str,
             status=validated_status,
+            traffic_source=validated_source,
         )
 
-        logger.debug("Saved alert id=%d type='%s' severity='%s'", alert_id, alert_type, norm_severity)
+        logger.debug(
+            "Saved alert id=%d type='%s' severity='%s' source='%s'",
+            alert_id,
+            alert_type,
+            norm_severity,
+            validated_source,
+        )
         return alert_id
 
     def get_alert(self, alert_id: int) -> Optional[Alert]:
@@ -203,6 +222,7 @@ class AlertManager:
         alert_type: Optional[str] = None,
         src_ip: Optional[str] = None,
         status: Optional[str] = None,
+        traffic_source: Optional[str] = None,
         start_time: Optional[str | float] = None,
         end_time: Optional[str | float] = None,
         offset: int = 0,
@@ -230,6 +250,11 @@ class AlertManager:
             norm_status = AlertStatus.validate(status)
             clauses.append("status = ?")
             params.append(norm_status)
+
+        if traffic_source is not None:
+            norm_source = TrafficSource.validate(traffic_source)
+            clauses.append("traffic_source = ?")
+            params.append(norm_source)
 
         if start_time is not None:
             start_str = format_timestamp(start_time)
@@ -268,8 +293,9 @@ class AlertManager:
         self,
         status: Optional[str] = None,
         severity: Optional[str] = None,
+        traffic_source: Optional[str] = None,
     ) -> int:
-        """Return total count of alerts matching optional status and severity filters."""
+        """Return total count of alerts matching optional status, severity, and traffic_source filters."""
         clauses: List[str] = []
         params: List[Any] = []
 
@@ -280,6 +306,10 @@ class AlertManager:
         if severity is not None:
             clauses.append("severity = ?")
             params.append(str(severity).strip().upper())
+
+        if traffic_source is not None:
+            clauses.append("traffic_source = ?")
+            params.append(TrafficSource.validate(traffic_source))
 
         return self.db.count_alerts(where_clauses=clauses, params=params)
 
@@ -295,6 +325,10 @@ class AlertManager:
         """Return aggregated dictionary of alert counts mapped by lifecycle status."""
         return self.db.get_grouped_counts("status")
 
+    def get_traffic_source_counts(self) -> Dict[str, int]:
+        """Return aggregated dictionary of alert counts mapped by traffic origin (LIVE vs SIMULATED)."""
+        return self.db.get_grouped_counts("traffic_source")
+
     def delete_alert(self, alert_id: int) -> bool:
         """Delete an alert by ID. Returns True if deleted, False otherwise."""
         return self.db.delete_alert(alert_id)
@@ -303,9 +337,19 @@ class AlertManager:
         """Delete all alerts from the database. Returns count of deleted rows."""
         return self.db.clear_alerts()
 
+    def clear_simulated_alerts(self) -> int:
+        """Delete only SIMULATED demo alerts while keeping LIVE and PCAP alerts intact."""
+        return self.db.clear_alerts_by_source(TrafficSource.SIMULATED)
+
+    def clear_pcap_alerts(self) -> int:
+        """Delete only PCAP offline-analysis alerts while keeping LIVE and SIMULATED alerts intact."""
+        return self.db.clear_alerts_by_source(TrafficSource.PCAP)
+
     @staticmethod
     def _row_to_alert(row: Any) -> Alert:
         """Convert a SQLite row into a strongly-typed Alert object."""
+        row_keys = row.keys() if hasattr(row, "keys") else ()
+        raw_source = row["traffic_source"] if "traffic_source" in row_keys and row["traffic_source"] else TrafficSource.LIVE
         return Alert(
             id=int(row["id"]),
             timestamp=str(row["timestamp"]),
@@ -318,4 +362,5 @@ class AlertManager:
             detection_reason=str(row["detection_reason"]) if row["detection_reason"] is not None else None,
             evidence=deserialize_evidence(row["evidence"]),
             status=str(row["status"]),
+            traffic_source=str(raw_source),
         )

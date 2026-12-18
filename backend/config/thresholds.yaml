@@ -20,6 +20,14 @@ database:
   # Default SQLite database path for alert persistence
   path: "nids_events.db"
 
+pcap_analysis:
+  # Configurable limits for offline PCAP / PCAPNG upload analysis
+  max_file_size_mb: 25
+  max_packet_count: 50000
+  allowed_extensions:
+    - ".pcap"
+    - ".pcapng"
+
 detection_rules:
   # ----------------------------------------------------------------------------
   # 1. Port Scan Detection (Rule: Possible Port Scan)

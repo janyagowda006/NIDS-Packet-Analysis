@@ -32,6 +32,29 @@ class AlertStatus:
         return norm
 
 
+class TrafficSource:
+    """Standardized origin labels distinguishing live capture, simulation, and offline PCAP analysis."""
+
+    LIVE = "LIVE"
+    SIMULATED = "SIMULATED"
+    PCAP = "PCAP"
+
+    VALID_SOURCES: Set[str] = {LIVE, SIMULATED, PCAP}
+
+    @classmethod
+    def validate(cls, source: Any) -> str:
+        """Validate and return normalized traffic source label."""
+        if not isinstance(source, str):
+            raise ValueError(f"Invalid traffic source type: {type(source).__name__}. Expected str.")
+
+        norm = source.strip().upper()
+        if norm not in cls.VALID_SOURCES:
+            raise ValueError(
+                f"Invalid traffic source '{source}'. Must be one of: {sorted(cls.VALID_SOURCES)}"
+            )
+        return norm
+
+
 @dataclass(frozen=True)
 class Alert:
     """Represents a persisted security alert retrieved from the database.
@@ -51,6 +74,7 @@ class Alert:
     detection_reason: Optional[str] = None
     evidence: Dict[str, Any] = field(default_factory=dict)
     status: str = AlertStatus.NEW
+    traffic_source: str = TrafficSource.LIVE
 
     def __getitem__(self, item: str) -> Any:
         """Allow dictionary-style key access."""
@@ -80,6 +104,7 @@ class Alert:
             "detection_reason": self.detection_reason,
             "evidence": dict(self.evidence) if isinstance(self.evidence, dict) else self.evidence,
             "status": self.status,
+            "traffic_source": self.traffic_source,
         }
 
     def __str__(self) -> str:

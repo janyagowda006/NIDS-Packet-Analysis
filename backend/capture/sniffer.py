@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import platform
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,6 +102,7 @@ class PacketCaptureEngine:
         timeout: Optional[float] = None,
         bpf_filter: Optional[str] = None,
         packet_callback: Optional[Callable[[Any], None]] = None,
+        stop_event: Optional[threading.Event] = None,
     ) -> Tuple[List[Any], CaptureMetadata]:
         """Capture packets from a live network interface.
 
@@ -190,6 +192,8 @@ class PacketCaptureEngine:
             sniff_kwargs["timeout"] = timeout
         if bpf_filter:
             sniff_kwargs["filter"] = bpf_filter
+        if stop_event is not None:
+            sniff_kwargs["stop_filter"] = lambda _pkt: stop_event.is_set()
 
         try:
             scapy.sniff(**sniff_kwargs)
@@ -197,6 +201,14 @@ class PacketCaptureEngine:
             msg = f"Insufficient permissions for live packet capture on interface '{interface}': {perm_err}"
             logger.error(msg)
             raise CaptureError(msg) from perm_err
+        except (ValueError, OSError) as iface_err:
+            err_msg = str(iface_err)
+            lower_msg = err_msg.lower()
+            if "no such device" in lower_msg or "not found" in lower_msg or "unknown interface" in lower_msg or "interface" in lower_msg:
+                msg = f"Unavailable or invalid network interface '{interface}': {err_msg}"
+                logger.error(msg)
+                raise InterfaceNotFoundError(msg) from iface_err
+            raise CaptureError(f"Live capture OS error on interface '{interface}': {err_msg}") from iface_err
         except RuntimeError as rt_err:
             err_msg = str(rt_err)
             if "winpcap is not installed" in err_msg.lower() or "libpcap" in err_msg.lower():
@@ -306,6 +318,7 @@ class PacketCaptureEngine:
         except ImportError as exc:
             raise CaptureError(f"Scapy is required for PCAP streaming: {exc}") from exc
 
+        reader = None
         try:
             reader = scapy.PcapReader(str(path))
             yielded = 0
@@ -314,9 +327,14 @@ class PacketCaptureEngine:
                     break
                 yield pkt
                 yielded += 1
-            reader.close()
         except Exception as exc:
             raise PCAPReadError(f"Error while streaming PCAP '{path}': {exc}") from exc
+        finally:
+            if reader is not None:
+                try:
+                    reader.close()
+                except Exception:
+                    pass
 
     # --------------------------------------------------------------------------
     # 3. Mock / Synthetic Packet Stream (For Tests and Simulation)

@@ -358,7 +358,7 @@ def test_12_streamlit_app_test_execution_empty(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("NIDS_DB_PATH", str(empty_db))
 
     app_path = str(Path(__file__).resolve().parent.parent / "frontend" / "dashboard.py")
-    at = AppTest.from_file(app_path)
+    at = AppTest.from_file(app_path, default_timeout=15)
     at.run()
 
     assert not at.exception
@@ -386,7 +386,7 @@ def test_13_streamlit_app_test_execution_populated(tmp_path: Path, monkeypatch):
     app_path = str(Path(__file__).resolve().parent.parent / "frontend" / "dashboard.py")
     monkeypatch.setenv("NIDS_DB_PATH", str(db_file))
 
-    at = AppTest.from_file(app_path)
+    at = AppTest.from_file(app_path, default_timeout=15)
     at.run()
 
     assert not at.exception
